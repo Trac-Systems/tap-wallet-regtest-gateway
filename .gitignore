@@ -1,0 +1,5 @@
+.env
+.orders.json
+.tx-cache.json
+.payloads/
+*.log
