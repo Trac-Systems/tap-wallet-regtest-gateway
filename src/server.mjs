@@ -230,13 +230,17 @@ async function handleHealth(res) {
 async function handleAddressUtxos(address, res) {
   assertRegtestAddress(address);
   const scan = await scanAddress(address);
+  const mempoolSpentOutpoints = await getMempoolSpentOutpoints();
   const unspents = Array.isArray(scan?.unspents) ? scan.unspents : [];
-  for (const utxo of unspents) {
+  const spendableUnspents = unspents.filter((utxo) => (
+    !mempoolSpentOutpoints.has(`${String(utxo.txid)}:${Number(utxo.vout)}`)
+  ));
+  for (const utxo of spendableUnspents) {
     if (utxo?.txid && Number.isFinite(Number(utxo?.height))) {
       txHeightCache.set(String(utxo.txid), Number(utxo.height));
     }
   }
-  sendJson(res, 200, unspents.map((utxo) => ({
+  sendJson(res, 200, spendableUnspents.map((utxo) => ({
     txid: String(utxo.txid),
     vout: Number(utxo.vout),
     value: btcToSats(utxo.amount),
@@ -245,6 +249,22 @@ async function handleAddressUtxos(address, res) {
       block_height: Number(utxo.height || scan.height || 0),
     },
   })));
+}
+
+async function getMempoolSpentOutpoints() {
+  const txids = parseJson(await bitcoinCli(['getrawmempool']).catch(() => '[]'));
+  const spent = new Set();
+  if (!Array.isArray(txids) || txids.length === 0) return spent;
+
+  await Promise.all(txids.map(async (txid) => {
+    const tx = parseJson(await bitcoinCli(['getrawtransaction', String(txid), 'true']).catch(() => 'null'));
+    if (!tx || !Array.isArray(tx.vin)) return;
+    for (const input of tx.vin) {
+      if (input?.txid == null || input?.vout == null) continue;
+      spent.add(`${String(input.txid)}:${Number(input.vout)}`);
+    }
+  }));
+  return spent;
 }
 
 async function handleRawTx(txid, res) {
