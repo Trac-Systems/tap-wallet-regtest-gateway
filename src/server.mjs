@@ -376,9 +376,33 @@ async function handleInscriptionInfo(inscriptionId, res) {
 
 async function handleBroadcast(req, res) {
   const rawTx = (await readTextBody(req)).trim();
-  if (!/^[0-9a-f]+$/i.test(rawTx)) throw new Error('Broadcast body must be raw transaction hex.');
-  const txid = (await bitcoinCli(['sendrawtransaction', rawTx])).trim();
-  sendText(res, 200, txid);
+  if (!/^[0-9a-f]+$/i.test(rawTx) || rawTx.length % 2 !== 0) {
+    throw new Error('Broadcast body must be raw transaction hex.');
+  }
+  const txid = rawTransactionTxid(rawTx);
+  try {
+    const sent = (await bitcoinCli(['sendrawtransaction', rawTx])).trim();
+    sendText(res, 200, sent || txid);
+    return;
+  } catch (err) {
+    if (isAlreadyAcceptedTransactionError(err)) {
+      sendText(res, 200, txid);
+      return;
+    }
+    throw err;
+  }
+}
+
+function rawTransactionTxid(rawTx) {
+  const first = crypto.createHash('sha256').update(Buffer.from(rawTx, 'hex')).digest();
+  return crypto.createHash('sha256').update(first).digest().reverse().toString('hex');
+}
+
+function isAlreadyAcceptedTransactionError(err) {
+  const message = formatError(err);
+  return message.includes('Transaction outputs already in utxo set') ||
+    message.includes('txn-already-known') ||
+    message.includes('already in block chain');
 }
 
 async function handleCreateTextOrder(req, res) {
